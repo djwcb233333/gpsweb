@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GPS轨迹数据管理系统</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Microsoft YaHei', Arial, sans-serif; background: #f0f2f5; }
+        .header { background: #1a73e8; color: white; padding: 15px 30px; }
+        .header h1 { font-size: 22px; }
+        .container { display: flex; height: calc(100vh - 60px); }
+        .sidebar { width: 350px; background: white; padding: 20px; overflow-y: auto; border-right: 1px solid #e0e0e0; }
+        .main { flex: 1; display: flex; flex-direction: column; }
+        .map-container { flex: 1; min-height: 400px; }
+        .chart-container { height: 250px; background: white; padding: 15px; border-top: 1px solid #e0e0e0; }
+        #map { width: 100%; height: 100%; }
+        
+        .card { background: white; border-radius: 8px; padding: 15px; margin-bottom: 15px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .card h3 { font-size: 15px; color: #333; margin-bottom: 10px; border-bottom: 2px solid #1a73e8; padding-bottom: 8px; }
+        .btn { display: inline-block; padding: 8px 16px; background: #1a73e8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; margin: 3px; }
+        .btn:hover { background: #1557b0; }
+        .btn-sm { padding: 5px 10px; font-size: 12px; }
+        
+        input, select { width: 100%; padding: 8px; margin: 5px 0; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; }
+        label { font-size: 12px; color: #666; display: block; margin-top: 8px; }
+        
+        .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .stat-item { background: #f8f9fa; padding: 12px; border-radius: 6px; text-align: center; }
+        .stat-value { font-size: 24px; font-weight: bold; color: #1a73e8; }
+        .stat-label { font-size: 11px; color: #888; margin-top: 4px; }
+        
+        .session-item { padding: 10px; border: 1px solid #e0e0e0; border-radius: 6px; margin-bottom: 8px; cursor: pointer; }
+        .session-item:hover { background: #e8f0fe; }
+        .session-item.active { border-color: #1a73e8; background: #e8f0fe; }
+        
+        .search-row { display: flex; gap: 8px; }
+        .search-row input { flex: 1; }
+        
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #f8f9fa; font-weight: 600; }
+        
+        #detailModal { display: none; position: fixed; top: 10%; left: 10%; width: 80%; height: 80%; background: white; z-index: 1000; border-radius: 8px; box-shadow: 0 0 20px rgba(0,0,0,0.3); overflow: auto; padding: 20px; }
+        #detailModal h3 { margin-bottom: 10px; }
+        #detailModal button { float: right; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>📍 GPS轨迹数据管理系统</h1>
+    </div>
+    
+    <div class="container">
+        <!-- 侧边栏 -->
+        <div class="sidebar">
+            <!-- 数据上传 -->
+            <div class="card">
+                <h3>📤 数据导入</h3>
+                <input type="file" id="csvFile" accept=".csv,.txt">
+                <label>设备编号</label>
+                <input type="text" id="deviceId" value="GPS-001">
+                <button class="btn" onclick="uploadCSV()" style="width:100%;margin-top:10px;">上传并导入</button>
+                <div id="uploadMsg" style="font-size:12px;color:green;margin-top:5px;"></div>
+            </div>
+            
+            <!-- 统计概览 -->
+            <div class="card">
+                <h3>📊 统计概览</h3>
+                <div class="stat-grid">
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalPoints">0</div>
+                        <div class="stat-label">总轨迹点</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalSessions">0</div>
+                        <div class="stat-label">轨迹段数</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="totalDistance">0</div>
+                        <div class="stat-label">总里程(km)</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-value" id="deviceCount">0</div>
+                        <div class="stat-label">设备数</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- 检索功能 -->
+            <div class="card">
+                <h3>🔍 数据检索</h3>
+                <label>开始时间</label>
+                <input type="datetime-local" id="searchStart">
+                <label>结束时间</label>
+                <input type="datetime-local" id="searchEnd">
+                <label>纬度范围</label>
+                <div class="search-row">
+                    <input type="number" id="minLat" placeholder="最小纬度" step="0.000001">
+                    <input type="number" id="maxLat" placeholder="最大纬度" step="0.000001">
+                </div>
+                <label>经度范围</label>
+                <div class="search-row">
+                    <input type="number" id="minLng" placeholder="最小经度" step="0.000001">
+                    <input type="number" id="maxLng" placeholder="最大经度" step="0.000001">
+                </div>
+                <button class="btn" onclick="searchTracks()" style="width:100%;margin-top:10px;">执行检索</button>
+            </div>
+            
+            <!-- 轨迹段列表 -->
+            <div class="card">
+                <h3>📋 轨迹段列表</h3>
+                <div id="sessionList"></div>
+                <button id="detailBtn" class="btn" style="display:none; width:100%; margin-top:10px;" onclick="showDetailFromSession()">查看轨迹点详情</button>
+            </div>
+        </div>
+        
+        <!-- 主区域 -->
+        <div class="main">
+            <div class="map-container">
+                <div id="map"></div>
+            </div>
+            <div class="chart-container">
+                <canvas id="speedChart"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <!-- 详情模态框 -->
+    <div id="detailModal">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h3>轨迹点详细数据</h3>
+            <button class="btn" onclick="closeDetail()">关闭</button>
+        </div>
+        <div style="overflow-x: auto;">
+            <table id="detailTable">
+                <thead>
+                    <tr>
+                        <th>时间</th><th>纬度</th><th>经度</th><th>海拔(m)</th><th>速度(km/h)</th><th>航向(°)</th><th>卫星数</th><th>HDOP</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        // 初始化地图
+        const map = L.map('map').setView([39.9042, 116.4074], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap'
+        }).addTo(map);
+        
+        let currentPolyline = null;
+        let markers = [];
+        let currentSessionId = null;
+        
+        // 加载统计数据
+        async function loadStats() {
+            const res = await fetch('/api/stats');
+            const data = await res.json();
+            document.getElementById('totalPoints').textContent = data.total_points;
+            document.getElementById('totalSessions').textContent = data.total_sessions;
+            document.getElementById('totalDistance').textContent = data.total_distance_km;
+            document.getElementById('deviceCount').textContent = data.device_stats.length;
+        }
+        
+        // 加载轨迹段列表
+        async function loadSessions() {
+            const res = await fetch('/api/sessions');
+            const data = await res.json();
+            const container = document.getElementById('sessionList');
+            container.innerHTML = data.data.map(s => `
+                <div class="session-item" onclick="showSession('${s.session_id}')" id="session-${s.session_id}">
+                    <div><strong>${s.session_id}</strong></div>
+                    <div style="font-size:11px;color:#888;">设备: ${s.device_name || s.device_id}</div>
+                    <div style="font-size:11px;color:#888;">点数: ${s.point_count} | 里程: ${s.total_distance}km | 平均速度: ${s.avg_speed}km/h</div>
+                    <div style="font-size:11px;color:#888;">${s.start_time} ~ ${s.end_time || '进行中'}</div>
+                </div>
+            `).join('');
+        }
+        
+        // 显示轨迹段
+        async function showSession(sessionId) {
+            currentSessionId = sessionId;
+            const res = await fetch(`/api/sessions/${sessionId}`);
+            const data = await res.json();
+            const points = data.data;
+            
+            // 清除旧标记
+            if (currentPolyline) map.removeLayer(currentPolyline);
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+            
+            // 绘制轨迹线
+            const latlngs = points.map(p => [p.latitude, p.longitude]);
+            currentPolyline = L.polyline(latlngs, { color: '#1a73e8', weight: 3 }).addTo(map);
+            map.fitBounds(currentPolyline.getBounds());
+            
+            // 标注起终点
+            if (points.length > 0) {
+                const start = points[0];
+                const end = points[points.length - 1];
+                markers.push(L.marker([start.latitude, start.longitude])
+                    .bindPopup('起点<br>' + start.record_time).addTo(map));
+                markers.push(L.marker([end.latitude, end.longitude])
+                    .bindPopup('终点<br>' + end.record_time).addTo(map));
+            }
+            
+            // 绘制速度图表
+            drawSpeedChart(points);
+            
+            // 高亮选中项
+            document.querySelectorAll('.session-item').forEach(el => el.classList.remove('active'));
+            const activeItem = document.getElementById(`session-${sessionId}`);
+            if (activeItem) activeItem.classList.add('active');
+            
+            // 显示详情按钮
+            document.getElementById('detailBtn').style.display = 'block';
+        }
+        
+        // 速度图表
+        let speedChart = null;
+        function drawSpeedChart(points) {
+            const ctx = document.getElementById('speedChart').getContext('2d');
+            if (speedChart) speedChart.destroy();
+            
+            const labels = points.map(p => p.record_time.slice(11, 19));
+            const speeds = points.map(p => (p.speed || 0)); // 单位 km/h
+            
+            speedChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: '速度 (km/h)',
+                        data: speeds,
+                        borderColor: '#1a73e8',
+                        backgroundColor: 'rgba(26,115,232,0.1)',
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { title: { display: true, text: '速度变化曲线' } },
+                    scales: {
+                        x: { display: false },
+                        y: { beginAtZero: true }
+                    }
+                }
+            });
+        }
+        
+        // 显示详情
+        async function showDetailFromSession() {
+            if (!currentSessionId) return;
+            const res = await fetch(`/api/sessions/${currentSessionId}`);
+            const data = await res.json();
+            const points = data.data;
+            
+            const tbody = document.querySelector('#detailTable tbody');
+            tbody.innerHTML = points.map(p => `
+                <tr>
+                    <td>${p.record_time}</td>
+                    <td>${p.latitude.toFixed(6)}</td>
+                    <td>${p.longitude.toFixed(6)}</td>
+                    <td>${p.altitude ? p.altitude.toFixed(1) : '-'}</td>
+                    <td>${p.speed ? p.speed.toFixed(2) : '-'}</td>
+                    <td>${p.heading ? p.heading.toFixed(1) : '-'}</td>
+                    <td>${p.satellites ?? '-'}</td>
+                    <td>${p.hdop ? p.hdop.toFixed(1) : '-'}</td>
+                </tr>
+            `).join('');
+            
+            document.getElementById('detailModal').style.display = 'block';
+        }
+        
+        function closeDetail() {
+            document.getElementById('detailModal').style.display = 'none';
+        }
+        
+        // 上传CSV
+        async function uploadCSV() {
+            const file = document.getElementById('csvFile').files[0];
+            const deviceId = document.getElementById('deviceId').value;
+            if (!file) { alert('请选择CSV文件'); return; }
+            
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('device_id', deviceId);
+            
+            const res = await fetch('/api/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            document.getElementById('uploadMsg').textContent = data.message;
+            loadStats();
+            loadSessions();
+        }
+        
+        // 检索轨迹
+        async function searchTracks() {
+            const params = new URLSearchParams();
+            const start = document.getElementById('searchStart').value;
+            const end = document.getElementById('searchEnd').value;
+            const minLat = document.getElementById('minLat').value;
+            const maxLat = document.getElementById('maxLat').value;
+            const minLng = document.getElementById('minLng').value;
+            const maxLng = document.getElementById('maxLng').value;
+            
+            if (start) params.append('start_time', start.replace('T', ' ') + ':00');
+            if (end) params.append('end_time', end.replace('T', ' ') + ':00');
+            if (minLat) params.append('min_lat', minLat);
+            if (maxLat) params.append('max_lat', maxLat);
+            if (minLng) params.append('min_lng', minLng);
+            if (maxLng) params.append('max_lng', maxLng);
+            
+            const res = await fetch('/api/tracks/search?' + params.toString());
+            const data = await res.json();
+            
+            if (currentPolyline) map.removeLayer(currentPolyline);
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+            
+            if (data.data.length > 0) {
+                const latlngs = data.data.map(p => [p.latitude, p.longitude]);
+                currentPolyline = L.polyline(latlngs, { color: '#ff5722', weight: 3 }).addTo(map);
+                map.fitBounds(currentPolyline.getBounds());
+            }
+            
+            alert(`检索结果: ${data.count} 条记录`);
+        }
+        
+        // 初始加载
+        loadStats();
+        loadSessions();
+    </script>
+</body>
+</html>
